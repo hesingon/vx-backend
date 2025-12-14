@@ -1,0 +1,80 @@
+version: '3.8'
+
+services:
+  db:
+    container_name: vx-postgres-prod
+    image: postgres:15
+    environment:
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: always
+    networks:
+      - vx-network
+
+  api:
+    container_name: vx-api-prod
+    build: .
+    command: >
+      sh -c "
+        echo 'Waiting for database...' &&
+        while ! pg_isready -h db -p 5432 -U ${DB_USER}; do sleep 1; done &&
+        echo 'Database is ready!' &&
+        alembic upgrade head &&
+        uvicorn src.main:app --host 0.0.0.0 --port 8000 --workers 2
+      "
+    ports:
+      - "80:8000"
+    env_file:
+      - .env.production
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: always
+    networks:
+      - vx-network
+    # Resource limits (optional but recommended)
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 1G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+
+  # Optional: Nginx reverse proxy for better performance and HTTPS
+  nginx:
+    container_name: vx-nginx
+    image: nginx:alpine
+    ports:
+      - "443:443"
+      - "80:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./ssl:/etc/nginx/ssl:ro
+    depends_on:
+      - api
+    restart: always
+    networks:
+      - vx-network
+    profiles:
+      - with-nginx
+
+volumes:
+  postgres_data:
+
+networks:
+  vx-network:
+    driver: bridge
+
+
